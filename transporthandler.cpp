@@ -279,6 +279,10 @@ const std::unordered_set<IP::AddressOrigin> originsV4 = {
     IP::AddressOrigin::DHCP,
 };
 
+const std::unordered_set<IP::AddressOrigin> originsV4Dynamic = {
+    IP::AddressOrigin::DHCP,
+};
+
 static constexpr uint8_t oemCmdStart = 192;
 static constexpr uint8_t InteloemCmdStart = 199;
 static constexpr auto ipFamilyApplyDelay = std::chrono::milliseconds(500);
