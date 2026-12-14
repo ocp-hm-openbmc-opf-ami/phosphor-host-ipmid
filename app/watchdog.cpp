@@ -25,9 +25,17 @@ namespace ipmi
 {
 constexpr Cc ccWatchdogNotInit = 0x80;
 
+// 80h-BEh are command specific, so this shares a value with the code above.
+constexpr Cc ccParamNotSupported = 0x80;
+
 static inline auto responseWatchdogNotInit()
 {
     return response(ccWatchdogNotInit);
+}
+
+static inline auto responseParamNotSupported()
+{
+    return response(ccParamNotSupported);
 }
 } // namespace ipmi
 
@@ -262,6 +270,14 @@ ipmi::RspType<> ipmiSetWatchdogTimer(
     if (preTimeoutInterrupt > 3)
     {
         return ipmi::responseInvalidFieldRequest();
+    }
+
+    // Only NMI is wired to the host
+    const auto interrupt = static_cast<uint8_t>(preTimeoutInterrupt);
+    if (interrupt != static_cast<uint8_t>(IpmiPreTimeoutInterrupt::None) &&
+        interrupt != static_cast<uint8_t>(IpmiPreTimeoutInterrupt::NMI))
+    {
+        return ipmi::responseParamNotSupported();
     }
 
     if (preTimeoutInterval > (initialCountdown / 10))
