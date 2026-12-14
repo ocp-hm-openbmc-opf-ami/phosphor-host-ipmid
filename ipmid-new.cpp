@@ -743,7 +743,13 @@ auto executionEntry(boost::asio::yield_context yield, sdbusplus::message_t& m,
     LogIPMICmdReq(channel, netFn, cmd, request);  // log IPMI command Req data
     message::Response::ptr response = executeIpmiCommand(request);
     LogIPMICmdRes(channel, netFn, cmd, response); // log IPMI command Req data
-
+    /* Coverity False Positive (USE_AFTER_MOVE):
+     * data is intentionally moved into Request/Payload ownership.
+     * Request stores the buffer in Payload::raw via std::move().
+     * The moved-from object is not accessed afterwards.
+     * response->payload.raw belongs to the Response object and is not
+     * derived from any subsequent use of the moved-from local variable. */
+    /* coverity[USE_AFTER_MOVE : FALSE] */
     return dbusResponse(response->cc, response->payload.raw);
 }
 

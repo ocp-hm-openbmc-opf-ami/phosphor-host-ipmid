@@ -14,10 +14,12 @@
 #include <xyz/openbmc_project/Network/EthernetInterface/server.hpp>
 #include <xyz/openbmc_project/Sensor/Value/common.hpp>
 
+#include <algorithm>
 #include <bitset>
 #include <cmath>
 #include <fstream>
 #include <variant>
+#include <vector>
 
 using namespace phosphor::logging;
 using sdbusplus::server::xyz::openbmc_project::network::EthernetInterface;
@@ -1089,7 +1091,7 @@ ipmi::RspType<uint8_t> setMgmntCtrlIdStr(ipmi::Context::ptr& ctx,
     {
         return ipmi::responseParmOutOfRange();
     }
-    if (data.size() != count)
+    if (data.size() != count || data.empty())
     {
         return ipmi::responseReqDataLenInvalid();
     }
@@ -1097,7 +1099,7 @@ ipmi::RspType<uint8_t> setMgmntCtrlIdStr(ipmi::Context::ptr& ctx,
     if (terminalWrite)
     {
         // remove the null termination from the data (no need with std::string)
-        data.resize(count - 1);
+        data.resize(data.size() - 1);
     }
     else if ((offset + count) == dcmi::maxCtrlIdStrLen)
     {
@@ -1137,6 +1139,16 @@ ipmi::RspType<uint8_t> setMgmntCtrlIdStr(ipmi::Context::ptr& ctx,
     return ipmi::responseSuccess(totalIdSize);
 }
 
+namespace ipmi
+{
+constexpr Cc ccParmNotSupported = 0x80;
+
+static inline auto responseParmNotSupported()
+{
+    return response(ccParmNotSupported);
+}
+} // namespace ipmi
+
 ipmi::RspType<ipmi::message::Payload> getDCMICapabilities(uint8_t parameter)
 {
     std::ifstream dcmiCapFile(dcmi::gDCMICapabilitiesConfig);
@@ -1169,6 +1181,8 @@ ipmi::RspType<ipmi::message::Payload> getDCMICapabilities(uint8_t parameter)
         MandatoryPlatAttributes = 0x02,       // Mandatory Platform Attributes
         OptionalPlatAttributes = 0x03,        // Optional Platform Attributes
         ManageabilityAccessAttributes = 0x04, // Manageability Access Attributes
+        EnhancedSystemPowerStatisticsAttributes =
+            0x05, // Enhanced System Power Statistics Attributes (optional)
     };
 
     switch (static_cast<DCMICapParameters>(parameter))
@@ -1226,6 +1240,50 @@ ipmi::RspType<ipmi::message::Payload> getDCMICapabilities(uint8_t parameter)
             payload.pack(mandatoryPrimaryLanOOBSupport,
                          optionalSecondaryLanOOBSupport,
                          optionalSerialOOBMTMODECapability);
+            break;
+        }
+        // Enhanced System Power Statistics Attributes (DCMI 1.5 6.1.1
+        // Parameter 5, paired with Get Power Reading Mode 02h, 6.6.1)
+        case DCMICapParameters::EnhancedSystemPowerStatisticsAttributes:
+        {
+            auto periods = data.value("EnhancedSystemPowerStatisticsPeriods",
+                                      std::vector<uint8_t>{});
+            // only seconds-granularity periods (<64s) are supported by this
+            // encoding (bits[7:6] = 00b = seconds, bits[5:0] = duration)
+            const size_t configuredCount = periods.size();
+            periods.erase(std::remove_if(periods.begin(), periods.end(),
+                                         [](uint8_t p) { return p > 0x3f; }),
+                          periods.end());
+            if (periods.size() != configuredCount)
+            {
+                lg2::warning("Ignored {COUNT} unsupported DCMI Enhanced System "
+                             "Power Statistics period(s) from configuration "
+                             "(must be <= 0x3f seconds)",
+                             "COUNT", configuredCount - periods.size());
+            }
+            // Normalize: sort and remove duplicates so each period is
+            // advertised only once.
+            std::sort(periods.begin(), periods.end());
+            periods.erase(std::unique(periods.begin(), periods.end()),
+                          periods.end());
+            if (periods.empty())
+            {
+                return ipmi::responseParmNotSupported();
+            }
+            // Bound the count: at most 64 distinct seconds-granularity periods
+            // (6-bit duration => 0..63) are representable; this keeps the
+            // 1-byte count field and the response length within DCMI transport
+            // limits.
+            constexpr size_t maxEnhancedPowerStatsPeriods = 64;
+            if (periods.size() > maxEnhancedPowerStatsPeriods)
+            {
+                periods.resize(maxEnhancedPowerStatsPeriods);
+            }
+            payload.pack(static_cast<uint8_t>(periods.size()));
+            for (const uint8_t period : periods)
+            {
+                payload.pack(period);
+            }
             break;
         }
         default:

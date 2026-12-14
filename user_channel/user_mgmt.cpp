@@ -510,8 +510,10 @@ bool UserAccess::isValidUserId(const uint8_t userId)
 
 bool UserAccess::isValidPrivilege(const uint8_t priv)
 {
-    // Callback privilege is deprecated in OpenBMC
-    return isValidPrivLimit(priv);
+    // Callback privilege is deprecated in OpenBMC. Set User Access also
+    // accepts OEM (5) and NO ACCESS (0xF) in addition to user/operator/admin.
+    return isValidPrivLimit(priv) ||
+           (priv == static_cast<uint8_t>(privNoAccess));
 }
 
 uint8_t UserAccess::getUsrMgmtSyncIndex()
@@ -532,7 +534,7 @@ CommandPrivilege UserAccess::convertToIPMIPrivilege(const std::string& value)
     auto iter = std::find(ipmiPrivIndex.begin(), ipmiPrivIndex.end(), value);
     if (iter == ipmiPrivIndex.end())
     {
-        if (value == "")
+        if (value == "" || value == "priv-noaccess")
         {
             return static_cast<CommandPrivilege>(privNoAccess);
         }
@@ -551,7 +553,7 @@ std::string UserAccess::convertToSystemPrivilege(const CommandPrivilege& value)
 {
     if (value == static_cast<CommandPrivilege>(privNoAccess))
     {
-        return "";
+        return "priv-noaccess";
     }
     try
     {
@@ -1115,11 +1117,12 @@ Cc UserAccess::setUserName(const uint8_t userId, const std::string& userName)
                 groups.erase(mediaGrpEntry);
             }
             listAvailableChannels = UserAccess::getAvailableChannels();
-            privilegeList.resize(listAvailableChannels.size(),
-                                 ipmiPrivIndex[PRIVILEGE_USER]);
+            // Set User Name must not grant access; default to no-access until
+            // Set User Access is issued.
+            privilegeList.resize(listAvailableChannels.size(), "priv-noaccess");
             for (size_t i = 0; i < listAvailableChannels.size(); ++i)
             {
-                channelAccessIPMI.push_back(1);
+                channelAccessIPMI.push_back(0);
             }
             method.append(userName.c_str(), groups, privilegeList,
                           channelAccessIPMI, false);
@@ -1139,7 +1142,7 @@ Cc UserAccess::setUserName(const uint8_t userId, const std::string& userName)
         for (size_t chIndex = 0; chIndex < ipmiMaxChannels; chIndex++)
         {
             userInfo->userPrivAccess[chIndex].privilege =
-                static_cast<uint8_t>(PRIVILEGE_USER);
+                static_cast<uint8_t>(privNoAccess);
         }
     }
     else if (oldUser != userName && validUser)
